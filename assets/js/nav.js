@@ -22,12 +22,60 @@
 
         const linkRect = targetLink.getBoundingClientRect();
         const navRect = navLinks.getBoundingClientRect();
+        const styles = window.getComputedStyle(navLinks);
+        const padTop = Number.parseFloat(styles.paddingTop) || 0;
+        const padBottom = Number.parseFloat(styles.paddingBottom) || 0;
+        const borderTop = Number.parseFloat(styles.borderTopWidth) || 0;
+        const borderBottom = Number.parseFloat(styles.borderBottomWidth) || 0;
+
+        // 行内元素的盒子总是比 offsetHeight 高几像素（行高带来的空隙），
+        // 直接用 offsetHeight 才能让胶囊和链接本身严丝合缝地重合。
+        const linkHeight = targetLink.offsetHeight || linkRect.height;
+
+        // getBoundingClientRect() 量到的是边框外沿，而 top 定位从内边距框算起，
+        // 所以这里统一换算到内边距框坐标。
+        const innerHeight = Math.max(0, navRect.height - borderTop - borderBottom - padTop - padBottom);
+        const linkOffset = linkRect.top - navRect.top - borderTop - padTop;
+        const top = padTop + (linkOffset >= 0 ? linkOffset : Math.max(0, (innerHeight - linkHeight) / 2));
 
         indicator.style.opacity = '1';
         indicator.style.left = `${linkRect.left - navRect.left}px`;
         indicator.style.width = `${linkRect.width}px`;
-        indicator.style.top = `${linkRect.top - navRect.top}px`;
-        indicator.style.height = `${linkRect.height}px`;
+        indicator.style.top = `${top}px`;
+        indicator.style.height = `${linkHeight}px`;
+    }
+
+    // 视口、字体、布局变化后重新对齐胶囊（不用读布局的 API 免得和自身写入打架）
+    function bindIndicatorObservers() {
+        const header = document.querySelector('.site-header');
+        if (!header) return;
+
+        const refresh = () => {
+            const activeLink = document.querySelector('.site-header .nav a.active');
+            if (activeLink) updateNavIndicator(activeLink);
+        };
+
+        let resizeFrame = 0;
+        window.addEventListener('resize', () => {
+            if (resizeFrame) return;
+            resizeFrame = window.requestAnimationFrame(() => {
+                resizeFrame = 0;
+                refresh();
+            });
+        }, { passive: true });
+
+        if (typeof ResizeObserver === 'function') {
+            const observer = new ResizeObserver(() => refresh());
+            const navLinks = header.querySelector('.nav-links');
+            if (navLinks) observer.observe(navLinks);
+            header.querySelectorAll('.nav a').forEach((link) => observer.observe(link));
+        }
+
+        if (document.fonts && typeof document.fonts.addEventListener === 'function') {
+            document.fonts.addEventListener('loadingdone', refresh);
+        }
+
+        window.addEventListener('load', refresh, { once: true });
     }
 
     function setActiveNavLink() {
@@ -311,6 +359,7 @@
         setActiveNavLink();
         bindNavClickEvents();
         bindHeaderScrollMotion();
+        bindIndicatorObservers();
         bindTopBtnScroll();
         bindTopBtnClick();
         bindReadingMode();

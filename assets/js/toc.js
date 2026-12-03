@@ -1,39 +1,41 @@
 // assets/js/toc.js
+// 文章目录：扫描 .post-content 中的标题，在文章右侧生成目录并跟踪阅读位置。
 (function () {
-    function getHeaderOffset() {
-        const header = document.querySelector('.site-header');
-        return header ? header.offsetHeight : 0;
+    var CONTENT_SELECTOR = '.post-content';
+    var HEADING_SELECTOR = 'h1, h2, h3';
+    var TOC_CLASS = 'concept-toc';
+    var TOC_BODY_CLASS = TOC_CLASS + '__body';
+    var TOC_LINK_CLASS = TOC_CLASS + '__link';
+    var TOC_NUM_CLASS = TOC_CLASS + '__num';
+    var TOC_TEXT_CLASS = TOC_CLASS + '__text';
+    var TOC_EMPTY_CLASS = TOC_CLASS + '__empty';
+    var LOCAL_DEBUG = false;
+
+    function debug(stage, headings) {
+        if (!LOCAL_DEBUG) return;
+        window.__tocDebug = { stage: stage, headings: headings, t: Math.round(performance.now()) };
     }
 
-    function smoothScrollToElement(element, offset) {
-        if (!element) return;
-
-        const elementPosition = element.getBoundingClientRect().top;
-        const offsetPosition = elementPosition + window.pageYOffset - offset;
-
-        window.scrollTo({
-            top: offsetPosition,
-            behavior: 'smooth'
-        });
+    function getHeaderOffset() {
+        var header = document.querySelector('.site-header');
+        return header ? header.offsetHeight + 32 : 96;
     }
 
     function toSlug(text, index, usedIds) {
-        let slug = text
+        var slug = String(text || '')
             .trim()
             .replace(/\s+/g, '-')
             .replace(/[^\w\u4e00-\u9fa5\-]/g, '')
             .replace(/-+/g, '-')
             .replace(/^-|-$/g, '');
 
-        if (!slug) {
-            slug = `heading-${index}`;
-        }
+        if (!slug) slug = 'heading-' + index;
 
-        let candidate = slug;
-        let counter = 1;
+        var candidate = slug;
+        var counter = 1;
 
         while (usedIds.has(candidate) || document.getElementById(candidate)) {
-            candidate = `${slug}-${counter}`;
+            candidate = slug + '-' + counter;
             counter += 1;
         }
 
@@ -41,168 +43,135 @@
         return candidate;
     }
 
+    function createSidebar() {
+        var article = document.querySelector('.post-card');
+        if (!article) return null;
+
+        var aside = document.createElement('aside');
+        aside.className = TOC_CLASS + ' glass-card';
+        aside.setAttribute('aria-label', '文章目录');
+
+        var eyebrow = document.createElement('p');
+        eyebrow.className = TOC_CLASS + '__eyebrow';
+        eyebrow.textContent = 'On this page';
+
+        var body = document.createElement('nav');
+        body.className = TOC_BODY_CLASS;
+
+        var empty = document.createElement('p');
+        empty.className = TOC_EMPTY_CLASS;
+        empty.textContent = '本文暂无小标题';
+
+        aside.appendChild(eyebrow);
+        aside.appendChild(body);
+        aside.appendChild(empty);
+
+        article.insertAdjacentElement('afterend', aside);
+        return { aside: aside, body: body };
+    }
+
     function generateTOC() {
-        const content = document.querySelector('.post-content');
-        const tocContainer = document.querySelector('.toc-content');
+        var content = document.querySelector(CONTENT_SELECTOR);
+        if (!content) return;
 
-        if (!content || !tocContainer) return;
+        var article = content.closest('.post-card');
+        if (!article) return;
 
-        // 仅收集标题作为目录项
-        const headers = content.querySelectorAll('h1, h2, h3, h4, h5, h6');
-        
-        tocContainer.textContent = '';
+        article.classList.add('post-card--toc');
 
-        if (headers.length === 0) return;
+        var headings = content.querySelectorAll(HEADING_SELECTOR);
+        debug('article', headings.length);
 
-        function createStyledList() {
-            const ul = document.createElement('ul');
-            ul.style.listStyle = 'none';
-            ul.style.margin = '0';
-            ul.style.paddingLeft = '16px';
-            return ul;
-        }
+        var sidebar = createSidebar();
+        if (!sidebar) return;
 
-        // 收集所有目录项元素，按DOM顺序处理
-        const usedIds = new Set();
-        
-        // 为所有标题添加ID
-        headers.forEach((header, index) => {
-            if (!header.id) {
-                header.id = toSlug(header.textContent, index, usedIds);
+        var aside = sidebar.aside;
+        var body = sidebar.body;
+        var usedIds = new Set();
+        var counts = {};
+
+        Array.prototype.forEach.call(headings, function (heading, index) {
+            if (!heading.id) {
+                heading.id = toSlug(heading.textContent, index, usedIds);
             } else {
-                usedIds.add(header.id);
+                usedIds.add(heading.id);
             }
         });
-        
-        // 收集标题元素，按DOM顺序排序
-        const allElements = [];
-        
-        // 递归遍历所有子节点，收集标题
-        function collectElements(node) {
-            if (!node) return;
-            
-            if (node.nodeType === Node.ELEMENT_NODE) {
-                const tag = node.tagName.toLowerCase();
-                if (tag.match(/^h[1-6]$/)) {
-                    allElements.push({
-                        element: node,
-                        level: Number(tag.slice(1)),
-                        id: node.id,
-                        text: node.textContent.trim(),
-                        type: 'header'
-                    });
-                }
-            }
-            
-            // 递归遍历子节点
-            for (const child of node.childNodes) {
-                collectElements(child);
-            }
+
+        Array.prototype.forEach.call(headings, function (heading) {
+            var level = Math.min(3, Math.max(1, Number(heading.tagName.slice(1)) || 2));
+            counts[level] = (counts[level] || 0) + 1;
+
+            var link = document.createElement('a');
+            link.href = '#' + heading.id;
+            link.className = TOC_LINK_CLASS + ' ' + TOC_LINK_CLASS + '--l' + level;
+            link.dataset.targetId = heading.id;
+
+            var num = document.createElement('span');
+            num.className = TOC_NUM_CLASS;
+            num.textContent = String(counts[level]).padStart(2, '0');
+            num.setAttribute('aria-hidden', 'true');
+
+            var text = document.createElement('span');
+            text.className = TOC_TEXT_CLASS;
+            text.textContent = heading.textContent.trim();
+
+            link.appendChild(num);
+            link.appendChild(text);
+            body.appendChild(link);
+        });
+
+        debug('links', headings.length);
+
+        if (!headings.length) {
+            aside.classList.add('is-empty');
+            return;
         }
-        
-        collectElements(content);
-        
-        const tocElements = allElements;
-        
-        const rootList = createStyledList();
-        let currentLevel = tocElements.length > 0 ? tocElements[0].level : 1;
-        let currentList = rootList;
-        const stack = [rootList];
-        const tocLinks = [];
 
-        tocElements.forEach((tocItem) => {
-            const item = document.createElement('li');
-            const link = document.createElement('a');
-            link.href = `#${tocItem.id}`;
-            link.textContent = tocItem.text;
-            link.dataset.targetId = tocItem.id;
-            item.appendChild(link);
-            tocLinks.push(link);
-            
-            const level = tocItem.level;
-            
-            if (level > currentLevel) {
-                const jump = level - currentLevel;
-                for (let i = 0; i < jump; i++) {
-                    const nestedList = createStyledList();
-                    const parentItem = stack[stack.length - 1].lastElementChild;
+        var links = Array.prototype.slice.call(body.querySelectorAll('.' + TOC_LINK_CLASS));
+        var firstId = headings[0] ? headings[0].id : '';
+        var ticking = false;
 
-                    if (parentItem) {
-                        parentItem.appendChild(nestedList);
-                    } else {
-                        currentList.appendChild(nestedList);
-                    }
-
-                    stack.push(nestedList);
-                    currentList = nestedList;
-                }
-            } else if (level < currentLevel) {
-                for (let i = 0; i < currentLevel - level; i += 1) {
-                    stack.pop();
-                }
-
-                currentList = stack[stack.length - 1];
-            }
-
-            currentList.appendChild(item);
-            currentLevel = level;
-        });
-
-        tocContainer.appendChild(rootList);
-
-        function setActiveLink(activeId) {
-            tocLinks.forEach((link) => {
-                const isActive = link.dataset.targetId === activeId;
-                link.classList.toggle('is-active', isActive);
-                if (isActive) {
-                    link.setAttribute('aria-current', 'true');
-                } else {
-                    link.removeAttribute('aria-current');
-                }
+        function setActive(id) {
+            links.forEach(function (link) {
+                var active = link.dataset.targetId === id;
+                link.classList.toggle('is-active', active);
+                if (active) link.setAttribute('aria-current', 'true');
+                else link.removeAttribute('aria-current');
             });
         }
 
-        function updateActiveLink() {
-            const headerOffset = getHeaderOffset();
-            const activationY = headerOffset + 24;
-            let activeId = tocElements.length > 0 ? tocElements[0].id : '';
-
-            tocElements.forEach((item) => {
-                const element = item.element;
-                if (element.getBoundingClientRect().top - activationY <= 0) {
-                    activeId = item.id;
+        function updateActive() {
+            ticking = false;
+            var activationY = getHeaderOffset() + 12;
+            var currentId = firstId;
+            Array.prototype.forEach.call(headings, function (heading) {
+                if (heading.getBoundingClientRect().top - activationY <= 0) {
+                    currentId = heading.id;
                 }
             });
-
-            setActiveLink(activeId);
+            setActive(currentId);
         }
 
-        updateActiveLink();
-
-        tocContainer.addEventListener('click', (event) => {
-            const link = event.target.closest('a[data-target-id]');
+        body.addEventListener('click', function (event) {
+            var link = event.target.closest('.' + TOC_LINK_CLASS);
             if (!link) return;
-
             event.preventDefault();
 
-            const target = document.getElementById(link.dataset.targetId || '');
+            var target = document.getElementById(link.dataset.targetId || '');
             if (!target) return;
 
-            smoothScrollToElement(target, getHeaderOffset());
-            history.pushState(null, '', `#${encodeURIComponent(link.dataset.targetId)}`);
-            setActiveLink(link.dataset.targetId || '');
-        }, { passive: false });
+            var top = target.getBoundingClientRect().top + window.pageYOffset - getHeaderOffset();
+            window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+            history.pushState(null, '', '#' + encodeURIComponent(link.dataset.targetId));
+            setActive(link.dataset.targetId);
+        });
 
-        let ticking = false;
-
-        window.addEventListener('scroll', () => {
+        updateActive();
+        window.addEventListener('scroll', function () {
             if (ticking) return;
-
             ticking = true;
-            window.requestAnimationFrame(() => {
-                ticking = false;
-                updateActiveLink();
-            });
+            window.requestAnimationFrame(updateActive);
         }, { passive: true });
     }
 
